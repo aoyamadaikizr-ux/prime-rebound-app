@@ -28,12 +28,122 @@
       color: #cbd5e1;
       line-height: 1.5;
     }
+    .panel {
+      background: #fff;
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+      border-left: 4px solid #0284c7;
+    }
+    .panel-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .hold-form {
+      display: grid;
+      grid-template-columns: 1fr 1fr 76px auto;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .hold-form input, .hold-form button, .toolbar select {
+      padding: 8px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 12px;
+      background: #fff;
+    }
+    .hold-form button {
+      background: #0284c7;
+      color: #fff;
+      border: none;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .hold-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-top: 8px;
+    }
+    .hold-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      margin-bottom: 6px;
+    }
+    .hold-horizons {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      font-size: 12px;
+    }
+    .horizon-box {
+      background: #fff;
+      border-radius: 8px;
+      padding: 8px;
+      border: 1px solid #e2e8f0;
+    }
+    .horizon-tag {
+      font-weight: 700;
+      color: #0f172a;
+      margin-bottom: 3px;
+    }
+    .sig-sell {
+      color: #b91c1c;
+      font-weight: 700;
+    }
+    .sig-tp {
+      color: #0f766e;
+      font-weight: 700;
+    }
+    .sig-hold {
+      color: #334155;
+      font-weight: 600;
+    }
+    .del-btn {
+      background: none;
+      border: none;
+      color: #94a3b8;
+      font-size: 14px;
+      cursor: pointer;
+      padding: 0 4px;
+    }
+    .mode-switch {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .mode-btn {
+      padding: 10px 12px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #334155;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mode-btn.active {
+      background: #0f172a;
+      color: #fff;
+      border-color: #0f172a;
+    }
     .toolbar {
       display: flex;
-      gap: 12px;
+      gap: 10px;
       align-items: center;
       margin-bottom: 12px;
       flex-wrap: wrap;
+      font-size: 13px;
     }
     .card {
       background: #fff;
@@ -60,6 +170,12 @@
       font-weight: 600;
       margin-left: 4px;
     }
+    .badge-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
     .score {
       background: #e0f2fe;
       color: #0369a1;
@@ -68,6 +184,14 @@
       font-size: 12px;
       font-weight: 700;
       white-space: nowrap;
+    }
+    .warn-badge {
+      background: #fef3c7;
+      color: #92400e;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
     }
     .tags {
       font-size: 12px;
@@ -95,6 +219,23 @@
     }
     .tp { color: #0f766e; }
     .sl { color: #b91c1c; }
+    .ext-links {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .ext-btn {
+      display: block;
+      text-align: center;
+      text-decoration: none;
+      padding: 7px 6px;
+      border-radius: 8px;
+      background: #f1f5f9;
+      color: #0f172a;
+      font-size: 12px;
+      font-weight: 700;
+    }
     .empty {
       background: #fff;
       padding: 20px;
@@ -111,22 +252,191 @@
     <div class="meta" id="meta">読み込み中...</div>
   </div>
 
+  <!-- アプリを開くと常に表示される保有株モニター -->
+  <div class="panel" id="holdingsPanel">
+    <div class="panel-title">
+      <span>保有銘柄の売り時モニター（短期・長期）</span>
+      <span style="font-size: 11px; color: #64748b; font-weight: 400;">常に表示・端末保存</span>
+    </div>
+    <div class="hold-form">
+      <input type="text" id="holdCode" placeholder="コード(例: 8267)" />
+      <input type="number" id="holdPrice" placeholder="買値(円)" step="0.1" />
+      <input type="number" id="holdQty" placeholder="株数" value="100" min="1" />
+      <button type="button" onclick="addHolding()">登録</button>
+    </div>
+    <div id="holdingsList"></div>
+  </div>
+
+  <div class="mode-switch">
+    <button type="button" class="mode-btn active" id="btnShort" onclick="setMode('short')">短期売買（反発狙い）</button>
+    <button type="button" class="mode-btn" id="btnLong" onclick="setMode('long')">長期保有（中長期）</button>
+  </div>
+
   <div class="toolbar">
-    <label style="font-size: 13px;">
-      <input type="checkbox" id="trendOnly" checked />
-      トレンドセクターのみ表示
+    <label>
+      <input type="checkbox" id="trendOnly" />
+      トレンドセクターのみ
+    </label>
+    <label>
+      予算(100株):
+      <select id="maxBudget">
+        <option value="0">指定なし</option>
+        <option value="300000">30万円以下</option>
+        <option value="500000">50万円以下</option>
+        <option value="1000000">100万円以下</option>
+      </select>
     </label>
   </div>
 
   <div id="list"></div>
 
   <script>
+    const STORAGE_KEY = "prime_rebound_holdings_v1";
     let allItems = [];
+    let itemMap = {};
+    let currentMode = "short";
+
+    function loadHoldings() {
+      try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+      } catch {
+        return [];
+      }
+    }
+
+    function saveHoldings(list) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+    }
+
+    function addHolding() {
+      const code = document.getElementById("holdCode").value.trim().replace(/\.T$/i, "");
+      const price = parseFloat(document.getElementById("holdPrice").value);
+      const qty = parseInt(document.getElementById("holdQty").value, 10) || 100;
+      if (!code || !price || price <= 0) return;
+
+      const list = loadHoldings();
+      list.push({ id: Date.now(), code, price, qty });
+      saveHoldings(list);
+      document.getElementById("holdCode").value = "";
+      document.getElementById("holdPrice").value = "";
+      renderHoldings();
+    }
+
+    function removeHolding(id) {
+      const list = loadHoldings().filter(x => x.id !== id);
+      saveHoldings(list);
+      renderHoldings();
+    }
+
+    function renderHoldings() {
+      const el = document.getElementById("holdingsList");
+      const list = loadHoldings();
+      if (!list.length) {
+        el.innerHTML = `<div style="font-size: 12px; color: #64748b;">買値と株数を登録すると、短期・長期それぞれの利確目標と損切りラインを常時表示します。</div>`;
+        return;
+      }
+
+      el.innerHTML = list.map(h => {
+        const found = itemMap[h.code];
+        const buyPrice = h.price;
+        const qty = h.qty;
+        const costTotal = buyPrice * qty;
+
+        // 短期目安：買値基準で利確 +8% / 損切り -5%（候補データがあればテクニカル目安も併記）
+        const shortTp = found?.tp1_price ? Math.max(found.tp1_price, +(buyPrice * 1.08).toFixed(1)) : +(buyPrice * 1.08).toFixed(1);
+        const shortSl = found?.stop_price ? Math.max(found.stop_price, +(buyPrice * 0.95).toFixed(1)) : +(buyPrice * 0.95).toFixed(1);
+
+        // 長期目安：買値基準で利確 +25% / 撤退 -12%（候補データがあれば長期目安も参照）
+        const longTp = found?.long_tp_price ? Math.max(found.long_tp_price, +(buyPrice * 1.25).toFixed(1)) : +(buyPrice * 1.25).toFixed(1);
+        const longSl = found?.long_stop_price ? Math.min(found.long_stop_price, +(buyPrice * 0.88).toFixed(1)) : +(buyPrice * 0.88).toFixed(1);
+
+        if (!found) {
+          return `
+            <div class="hold-card">
+              <div class="hold-head">
+                <div><strong>${h.code}</strong> ｜ 買値 <strong>${buyPrice.toLocaleString()}円</strong> × ${qty}株（元本 ${Math.round(costTotal).toLocaleString()}円）</div>
+                <button class="del-btn" onclick="removeHolding(${h.id})">✕</button>
+              </div>
+              <div class="hold-horizons">
+                <div class="horizon-box">
+                  <div class="horizon-tag">短期の売り時目安</div>
+                  <div>利確: <span class="sig-tp">${shortTp.toLocaleString()}円</span> (+8%)</div>
+                  <div>損切り: <span class="sig-sell">${shortSl.toLocaleString()}円</span> (-5%)</div>
+                </div>
+                <div class="horizon-box">
+                  <div class="horizon-tag">長期の売り時目安</div>
+                  <div>利確: <span class="sig-tp">${longTp.toLocaleString()}円</span> (+25%)</div>
+                  <div>撤退: <span class="sig-sell">${longSl.toLocaleString()}円</span> (-12%)</div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        const cur = found.close;
+        const pnl = Math.round((cur - buyPrice) * qty);
+        const pnlPct = (((cur - buyPrice) / buyPrice) * 100).toFixed(1);
+        const pnlColor = pnl >= 0 ? "#0f766e" : "#b91c1c";
+
+        const shortAction = cur >= shortTp
+          ? `<span class="sig-tp">利確圏（目標到達）</span>`
+          : (cur <= shortSl ? `<span class="sig-sell">損切り圏（ライン割れ）</span>` : `<span class="sig-hold">保有継続</span>`);
+
+        const longAction = cur >= longTp
+          ? `<span class="sig-tp">長期利確圏</span>`
+          : (cur <= longSl ? `<span class="sig-sell">長期撤退圏</span>` : `<span class="sig-hold">中長期ホールド</span>`);
+
+        return `
+          <div class="hold-card">
+            <div class="hold-head">
+              <div>
+                <strong>${found.name} (${h.code})</strong> ｜ 買値 ${buyPrice.toLocaleString()}円 → 現在 <strong>${cur.toLocaleString()}円</strong><br>
+                <span style="color:${pnlColor}; font-weight:700;">損益 ${pnl >= 0 ? "+" : ""}${pnl.toLocaleString()}円 (${pnlPct > 0 ? "+" : ""}${pnlPct}%)</span>
+              </div>
+              <button class="del-btn" onclick="removeHolding(${h.id})">✕</button>
+            </div>
+            <div class="hold-horizons">
+              <div class="horizon-box">
+                <div class="horizon-tag">短期売り時：${shortAction}</div>
+                <div>利確目標: <span class="sig-tp">${shortTp.toLocaleString()}円</span></div>
+                <div>損切り: <span class="sig-sell">${shortSl.toLocaleString()}円</span></div>
+              </div>
+              <div class="horizon-box">
+                <div class="horizon-tag">長期売り時：${longAction}</div>
+                <div>利確目標: <span class="sig-tp">${longTp.toLocaleString()}円</span></div>
+                <div>撤退ライン: <span class="sig-sell">${longSl.toLocaleString()}円</span></div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function setMode(mode) {
+      currentMode = mode;
+      document.getElementById("btnShort").classList.toggle("active", mode === "short");
+      document.getElementById("btnLong").classList.toggle("active", mode === "long");
+      render();
+    }
 
     function render() {
       const trendOnly = document.getElementById("trendOnly").checked;
+      const maxBudget = parseInt(document.getElementById("maxBudget").value, 10) || 0;
       const listEl = document.getElementById("list");
-      const items = trendOnly ? allItems.filter(x => x.is_trend) : allItems;
+
+      let items = allItems.filter(x => {
+        const modeOk = currentMode === "short" ? (x.is_short !== false) : (x.is_long === true);
+        const trendOk = !trendOnly || x.is_trend;
+        const cost100 = x.cost_100 || Math.round((x.close || 0) * 100);
+        const budgetOk = !maxBudget || cost100 <= maxBudget;
+        return modeOk && trendOk && budgetOk;
+      });
+
+      items = [...items].sort((a, b) => {
+        const sa = currentMode === "short" ? (a.short_score ?? a.score ?? 0) : (a.long_score ?? 0);
+        const sb = currentMode === "short" ? (b.short_score ?? b.score ?? 0) : (b.long_score ?? 0);
+        return sb - sa;
+      });
 
       if (!items.length) {
         listEl.innerHTML = `<div class="empty">現在の条件に一致する候補銘柄はありません。</div>`;
@@ -135,33 +445,67 @@
 
       listEl.innerHTML = items.map(item => {
         const companyName = (item.name && !/^\d+$/.test(item.name)) ? item.name : item.ticker;
-        const codeText = item.code ? `(${item.code})` : "";
+        const code = item.code || "";
+        const codeText = code ? `(${code})` : "";
+        const cost100 = item.cost_100 || Math.round((item.close || 0) * 100);
+
+        const scoreVal = currentMode === "short" ? (item.short_score ?? item.score) : (item.long_score ?? item.score);
+        const scoreLabel = currentMode === "short" ? `短期スコア ${scoreVal}` : `長期スコア ${scoreVal}`;
+
+        const tpPrice = currentMode === "short" ? item.tp1_price : (item.long_tp_price ?? item.tp2_price);
+        const tpPct = currentMode === "short" ? item["upside_to_tp1_%"] : (item["long_upside_%"] ?? "");
+        const stopPrice = currentMode === "short" ? item.stop_price : (item.long_stop_price ?? item.stop_price);
+        const stopPct = currentMode === "short" ? item["risk_to_stop_%"] : (item["long_risk_%"] ?? "");
+
+        const metricBox = currentMode === "short"
+          ? `
+            <div class="box">
+              <div class="label">RSI(14) / 出来高倍率</div>
+              <div class="val">${item.rsi14} / ${item.vol_ratio}倍</div>
+            </div>
+          `
+          : `
+            <div class="box">
+              <div class="label">配当 / PER / PBR / 200日乖離</div>
+              <div class="val">${item["dividend_yield_%"] != null ? item["dividend_yield_%"] + "%" : "-"} / ${item.per ?? "-"} / ${item.pbr ?? "-"} / ${item.ma200_dev_pct ?? 0}%</div>
+            </div>
+          `;
+
+        const kabutanUrl = `https://kabutan.jp/stock/?code=${code}`;
+        const yahooUrl = `https://finance.yahoo.co.jp/quote/${code}.T`;
+        const tvUrl = `https://jp.tradingview.com/chart/?symbol=TSE%3A${code}`;
+
         return `
           <div class="card">
             <div class="card-top">
               <div class="stock-title">
                 ${companyName}<span class="stock-code">${codeText}</span>
               </div>
-              <span class="score">スコア ${item.score}</span>
+              <div class="badge-row">
+                ${item.earnings_soon ? `<span class="warn-badge">決算間近${item.earnings_date ? " " + item.earnings_date.slice(5) : ""}</span>` : ""}
+                <span class="score">${scoreLabel}</span>
+              </div>
             </div>
-            <div class="tags">${item.sector} ｜ ${item.themes}</div>
+            <div class="tags">${item.sector} ｜ ${item.themes} ｜ 100株目安: ${cost100.toLocaleString()}円</div>
             <div class="grid">
               <div class="box">
                 <div class="label">現在値（前日比）</div>
                 <div class="val">${item.close}円 (${item.daily_chg_pct > 0 ? "+" : ""}${item.daily_chg_pct}%)</div>
               </div>
+              ${metricBox}
               <div class="box">
-                <div class="label">RSI(14) / 出来高倍率</div>
-                <div class="val">${item.rsi14} / ${item.vol_ratio}倍</div>
+                <div class="label">${currentMode === "short" ? "短期利確目標" : "長期目標目安"}</div>
+                <div class="val tp">${tpPrice}円 ${tpPct !== "" ? `(${tpPct > 0 ? "+" : ""}${tpPct}%)` : ""}</div>
               </div>
               <div class="box">
-                <div class="label">第1利確目標</div>
-                <div class="val tp">${item.tp1_price}円 (+${item["upside_to_tp1_%"]}%)</div>
+                <div class="label">${currentMode === "short" ? "損切り / TS目安" : "長期撤退 / TS目安"}</div>
+                <div class="val sl">${stopPrice}円 ${stopPct !== "" ? `(${stopPct}%)` : ""} / TS ${item.trailing_stop_price ?? "-"}円</div>
               </div>
-              <div class="box">
-                <div class="label">損切り目安</div>
-                <div class="val sl">${item.stop_price}円 (${item["risk_to_stop_%"]}%)</div>
-              </div>
+            </div>
+            <div class="ext-links">
+              <a class="ext-btn" href="${kabutanUrl}" target="_blank" rel="noopener">株探</a>
+              <a class="ext-btn" href="${yahooUrl}" target="_blank" rel="noopener">Yahoo!</a>
+              <a class="ext-btn" href="${tvUrl}" target="_blank" rel="noopener">TradingView</a>
             </div>
           </div>
         `;
@@ -169,14 +513,20 @@
     }
 
     async function loadData() {
+      renderHoldings();
       try {
         const res = await fetch(`./candidates.json?t=${Date.now()}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         allItems = data.items || [];
+        itemMap = {};
+        for (const it of allItems) {
+          if (it.code) itemMap[String(it.code)] = it;
+        }
         const scanned = data.total_scanned ? `対象: ${data.total_scanned}銘柄 ｜ ` : "";
         document.getElementById("meta").textContent = `最終更新: ${data.updated_at || "不明"} ｜ ${scanned}抽出: ${allItems.length}件`;
         render();
+        renderHoldings();
       } catch (err) {
         document.getElementById("meta").textContent = "データ未生成または読み込み待ち";
         document.getElementById("list").innerHTML = `<div class="empty">candidates.json を読み込めません。<br><small>${err.message}</small></div>`;
@@ -184,6 +534,7 @@
     }
 
     document.getElementById("trendOnly").addEventListener("change", render);
+    document.getElementById("maxBudget").addEventListener("change", render);
     loadData();
   </script>
 </body>
