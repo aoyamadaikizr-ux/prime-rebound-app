@@ -337,16 +337,39 @@
     }
 
     .pos-item {
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      margin-top: 8px;
+      font-size: 0.88rem;
+    }
+
+    .pos-head {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
-      padding: 8px 10px;
-      background: #f8fafc;
-      border-radius: 8px;
+    }
+
+    .pos-targets {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
       margin-top: 8px;
-      font-size: 0.88rem;
+      font-size: 0.84rem;
+    }
+
+    @media (max-width: 640px) {
+      .pos-targets { grid-template-columns: 1fr; }
+    }
+
+    .pos-target-box {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 6px 10px;
     }
 
     .del-btn {
@@ -659,6 +682,11 @@
       listEl.innerHTML = filtered.slice(0, 60).map(renderCard).join("");
     }
 
+    function fmtYen(val) {
+      if (val === null || val === undefined || Number.isNaN(Number(val))) return "-";
+      return `${Number(val).toLocaleString("ja-JP", { maximumFractionDigits: 1 })}円`;
+    }
+
     function renderPositions() {
       const listEl = document.getElementById("pos-list");
       if (!positions.length) {
@@ -670,13 +698,32 @@
         const cur = hit ? Number(hit.close) : null;
         const pnlPct = cur && p.price > 0 ? (((cur - p.price) / p.price) * 100).toFixed(1) : null;
         const pnlClass = pnlPct !== null && Number(pnlPct) >= 0 ? "pos" : "neg";
+
+        const shortTp = hit && hit.tp1_price ? hit.tp1_price : Number((p.price * 1.10).toFixed(1));
+        const shortStop = hit && hit.stop_price ? hit.stop_price : Number((p.price * 0.93).toFixed(1));
+        const shortTag = hit && hit.tp1_price ? "指標目安" : "買値+10%/-7%参考";
+
+        const longTp = hit && hit.long_tp_price ? hit.long_tp_price : Number((p.price * 1.20).toFixed(1));
+        const longStop = hit && hit.long_stop_price ? hit.long_stop_price : Number((p.price * 0.88).toFixed(1));
+        const longTag = hit && hit.long_tp_price ? "指標目安" : "買値+20%/-12%参考";
+
         return `
           <div class="pos-item">
-            <div>
-              <strong>${hit ? hit.name : ""} (${p.code})</strong> ｜ 買値: ${p.price}円 × ${p.qty}株
-              ${cur !== null ? ` ｜ 現在値: ${cur}円 <span class="${pnlClass}">(${Number(pnlPct) >= 0 ? "+" : ""}${pnlPct}%)</span>` : ""}
+            <div class="pos-head">
+              <div>
+                <strong>${hit ? hit.name : ""} (${p.code})</strong> ｜ 買値: ${p.price}円 × ${p.qty}株
+                ${cur !== null ? ` ｜ 現在値: ${cur}円 <span class="${pnlClass}">(${Number(pnlPct) >= 0 ? "+" : ""}${pnlPct}%)</span>` : ""}
+              </div>
+              <button type="button" class="del-btn" onclick="removePosition(${idx})">削除</button>
             </div>
-            <button type="button" class="del-btn" onclick="removePosition(${idx})">削除</button>
+            <div class="pos-targets">
+              <div class="pos-target-box">
+                <strong>短期（${shortTag}）</strong>：利確 <span class="pos">${fmtYen(shortTp)}</span> ／ 損切り <span class="neg">${fmtYen(shortStop)}</span>
+              </div>
+              <div class="pos-target-box">
+                <strong>長期（${longTag}）</strong>：利確 <span class="pos">${fmtYen(longTp)}</span> ／ 損切り <span class="neg">${fmtYen(longStop)}</span>
+              </div>
+            </div>
           </div>
         `;
       }).join("");
