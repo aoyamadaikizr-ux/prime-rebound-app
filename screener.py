@@ -46,7 +46,10 @@ def parse_jpx_dataframe(df: pd.DataFrame) -> dict[str, dict[str, str]]:
     df.columns = cols
 
     market_col = next((c for c in cols if "市場" in c), None)
-    code_col = next((c for c in cols if c == "コード" or ("コード" in c and "業種" not in c and "規模" not in c)), None)
+    code_col = next(
+        (c for c in cols if c == "コード" or ("コード" in c and "業種" not in c and "規模" not in c)),
+        None,
+    )
     name_col = next((c for c in cols if "銘柄名" in c or "会社名" in c), None)
     sector_col = next((c for c in cols if "33業種区分" in c), None)
     if not sector_col:
@@ -56,4 +59,23 @@ def parse_jpx_dataframe(df: pd.DataFrame) -> dict[str, dict[str, str]]:
         return {}
 
     prime_df = df[df[market_col].astype(str).str.contains("プライム", na=False)]
-    stocks: dict[str, dict[str, str]]
+    stocks: dict[str, dict[str, str]] = {}
+    for _, row in prime_df.iterrows():
+        raw_code = str(row[code_col]).strip()
+        if raw_code.endswith(".0"):
+            raw_code = raw_code[:-2]
+        if not raw_code or raw_code == "nan":
+            continue
+
+        name = str(row[name_col]).strip()
+        if not name or name == "nan" or name.isdigit():
+            continue
+
+        sector = str(row[sector_col]).strip() if sector_col else "その他"
+        if not sector or sector == "nan" or sector == "-":
+            sector = "その他"
+
+        ticker = f"{raw_code}.T"
+        stocks[ticker] = {
+            "code": raw_code,
+            "name
