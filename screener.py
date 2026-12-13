@@ -78,4 +78,76 @@ def parse_jpx_dataframe(df: pd.DataFrame) -> dict[str, dict[str, str]]:
         ticker = f"{raw_code}.T"
         stocks[ticker] = {
             "code": raw_code,
-            "name
+            "name": name,
+            "sector": sector,
+        }
+    return stocks
+
+
+def fetch_prime_stocks() -> dict[str, dict[str, str]]:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": JPX_MISC_PAGE,
+    }
+
+    try:
+        res = requests.get(JPX_LIST_URL, headers=headers, timeout=25)
+        if res.status_code == 200 and len(res.content) > 10000:
+            df = read_excel_any(res.content)
+            if df is not None:
+                stocks = parse_jpx_dataframe(df)
+                if len(stocks) > 1000:
+                    print(f"Loaded {len(stocks)} stocks from JPX Excel.")
+                    return stocks
+    except Exception as e:
+        print(f"JPX Excel fetch skipped: {e}")
+
+    try:
+        page = requests.get(JPX_MISC_PAGE, headers=headers, timeout=20)
+        if page.status_code == 200:
+            m = re.search(r'href="([^"]+\.xls[x]?)"', page.text)
+            if m:
+                href = m.group(1)
+                xls_url = href if href.startswith("http") else f"https://www.jpx.co.jp{href}"
+                res = requests.get(xls_url, headers=headers, timeout=25)
+                df = read_excel_any(res.content)
+                if df is not None:
+                    stocks = parse_jpx_dataframe(df)
+                    if len(stocks) > 1000:
+                        print(f"Loaded {len(stocks)} stocks from dynamic JPX link: {xls_url}")
+                        return stocks
+    except Exception as e:
+        print(f"Dynamic JPX link skipped: {e}")
+
+    raise RuntimeError("JPXからの東証プライム銘柄・企業名一覧の取得に失敗しました。")
+
+
+def calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
+    delta = close.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    return (100 - (100 / (1 + rs))).fillna(50)
+
+
+def evaluate_exit_signal(
+    last_close: float,
+    prev_close: float,
+    high_120: float,
+    low_120: float,
+    ma25_val: float,
+    rsi14: float,
+    prev_rsi: float,
+) -> dict:
+    half_rebound = low_120 + (high_120 - low_120) * 0.5
+    tp1_price = round(max(ma25_val, half_rebound), 1)
+    tp2_price = round(low_120 + (high_120 - low_120) * 0.75, 1)
+    stop_price = round(max(low_120 * 0.98, last_close * 0.93), 1)
+    trailing_stop_price = round(max(stop_price, last_close * 0.95), 1)
+
+    expected_upside_pct = round(((tp1_price - last_close) / last_close) * 100, 1)
+    downside_risk_pct = round(((stop_price - last_close) / last_close) * 100, 1)
+
+    signal = "HOLD_
