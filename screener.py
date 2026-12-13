@@ -10,6 +10,10 @@ import yfinance as yf
 
 
 JPX_LIST_URL = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
+FALLBACK_CSV_URLS = [
+    "https://raw.githubusercontent.com/stock-analysis-jp/jpx-stock-list/main/data/jpx_stocks.csv",
+    "https://raw.githubusercontent.com/ryota-ka/jpx-listed-companies/main/data/companies.csv",
+]
 
 TREND_SECTOR_THEMES: dict[str, list[str]] = {
     "電気機器": ["AI・半導体", "フィジカルAI"],
@@ -28,29 +32,88 @@ TREND_SECTOR_THEMES: dict[str, list[str]] = {
 }
 
 
-def fetch_prime_stocks() -> dict[str, dict[str, str]]:
-    """JPX公開データから東証プライム（内国株式）の全銘柄情報を取得する"""
-    headers = {"User-Agent": "Mozilla/5.0"}
-    res = requests.get(JPX_LIST_URL, headers=headers, timeout=30)
-    res.raise_for_status()
+def parse_jpx_dataframe(df: pd.DataFrame) -> dict[str, dict[str, str]]:
+    market_col = next((c for c in df.columns if "市場" in str(c)), None)
+    code_col = next((c for c in df.columns if "コード" in str(c)), None)
+    name_col = next((c for c in df.columns if "銘柄名" in str(c)), None)
+    sector_col = next((c for c in df.columns if "33業種" in str(c)), None)
 
-    df = pd.read_excel(io.BytesIO(res.content))
-    prime_df = df[df["市場・商品区分"].astype(str).str.contains("プライム（内国株式）", na=False)]
+    if not (market_col and code_col and name_col):
+        return {}
 
+    prime_df = df[df[market_col].astype(str).str.contains("プライム", na=False)]
     stocks: dict[str, dict[str, str]] = {}
     for _, row in prime_df.iterrows():
-        raw_code = str(row["コード"]).strip()
+        raw_code = str(row[code_col]).strip()
         if raw_code.endswith(".0"):
             raw_code = raw_code[:-2]
+        if not raw_code or raw_code == "nan":
+            continue
         ticker = f"{raw_code}.T"
-        name = str(row["銘柄名"]).strip()
-        sector = str(row["33業種区分"]).strip()
+        name = str(row[name_col]).strip()
+        sector = str(row[sector_col]).strip() if sector_col else "その他"
         stocks[ticker] = {
             "code": raw_code,
             "name": name,
             "sector": sector,
         }
     return stocks
+
+
+def fetch_prime_stocks() -> dict[str, dict[str, str]]:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "Referer": "https://www.jpx.co.jp/markets/statistics-equities/misc/01.html",
+    }
+
+    # 1. JPX公式Excelから取得を試行
+    try:
+        res = requests.get(JPX_LIST_URL, headers=headers, timeout=25)
+        if res.status_code == 200 and len(res.content) > 10000:
+            df = pd.read_excel(io.BytesIO(res.content))
+            stocks = parse_jpx_dataframe(df)
+            if len(stocks) > 1000:
+                print(f"Loaded {len(stocks)} stocks from JPX Excel.")
+                return stocks
+    except Exception as e:
+        print(f"JPX Excel fetch skipped: {e}")
+
+    # 2. JPXページから最新の .xls リンクを自動検出して取得
+    try:
+        page = requests.get(
+            "https://www.jpx.co.jp/markets/statistics-equities/misc/01.html",
+            headers=headers,
+            timeout=20,
+        )
+        if page.status_code == 200:
+            import re
+            m = re.search(r'href="([^"]+\.xls[x]?)"', page.text)
+            if m:
+                href = m.group(1)
+                xls_url = href if href.startswith("http") else f"https://www.jpx.co.jp{href}"
+                res = requests.get(xls_url, headers=headers, timeout=25)
+                df = pd.read_excel(io.BytesIO(res.content))
+                stocks = parse_jpx_dataframe(df)
+                if len(stocks) > 1000:
+                    print(f"Loaded {len(stocks)} stocks from dynamic JPX link: {xls_url}")
+                    return stocks
+    except Exception as e:
+        print(f"Dynamic JPX link skipped: {e}")
+
+    # 3. ミラーCSVから取得
+    for url in FALLBACK_CSV_URLS:
+        try:
+            res = requests.get(url, headers=headers, timeout=20)
+            if res.status_code == 200:
+                df = pd.read_csv(io.StringIO(res.text))
+                stocks = parse_jpx_dataframe(df)
+                if len(stocks) > 1000:
+                    print(f"Loaded {len(stocks)} stocks from fallback CSV.")
+                    return stocks
+        except Exception as e:
+            print(f"Fallback CSV skipped ({url}): {e}")
+
+    raise RuntimeError("東証プライム銘柄リストの取得に失敗しました。")
 
 
 def calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
@@ -136,9 +199,8 @@ def analyze_single_stock(ticker: str, info: dict[str, str], close: pd.Series, vo
     daily_ret_pct = ((last_close - prev_close) / prev_close) * 100
     vol_ratio = float(volume.iloc[-1] / vol_ma20.iloc[-1]) if vol_ma20.iloc[-1] > 0 else 0.0
 
-    # 流動性フィルター（極端な薄商いを除外）
     avg_turnover = last_close * float(vol_ma20.iloc[-1])
-    if avg_turnover < 100_000_000:  # 日次売買代金1億円未満を除外
+    if avg_turnover < 100_000_000:
         return None
 
     is_bottom_zone = (drawdown_120d <= -12.0) and (near_low_pct <= 10.0)
@@ -196,7 +258,7 @@ def screen_all_prime(batch_size: int = 100) -> tuple[list[dict], int]:
     stocks = fetch_prime_stocks()
     tickers = list(stocks.keys())
     total_scanned = len(tickers)
-    print(f"Fetched {total_scanned} Prime stocks from JPX.")
+    print(f"Fetched {total_scanned} Prime stocks.")
 
     items: list[dict] = []
     for i in range(0, total_scanned, batch_size):
