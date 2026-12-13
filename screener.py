@@ -12,28 +12,6 @@ import yfinance as yf
 
 JPX_LIST_URL = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
 JPX_MISC_PAGE = "https://www.jpx.co.jp/markets/statistics-equities/misc/01.html"
-FALLBACK_CSV_URLS = [
-    "https://raw.githubusercontent.com/stock-analysis-jp/jpx-stock-list/main/data/jpx_stocks.csv",
-    "https://raw.githubusercontent.com/ryota-ka/jpx-listed-companies/main/data/companies.csv",
-]
-
-FALLBACK_PRIME_STOCKS: dict[str, dict[str, str]] = {
-    "7203.T": {"code": "7203", "name": "トヨタ自動車", "sector": "輸送用機器"},
-    "8035.T": {"code": "8035", "name": "東京エレクトロン", "sector": "電気機器"},
-    "6758.T": {"code": "6758", "name": "ソニーグループ", "sector": "電気機器"},
-    "9984.T": {"code": "9984", "name": "ソフトバンクグループ", "sector": "情報・通信業"},
-    "8306.T": {"code": "8306", "name": "三菱UFJフィナンシャル・グループ", "sector": "銀行業"},
-    "8316.T": {"code": "8316", "name": "三井住友フィナンシャルグループ", "sector": "銀行業"},
-    "8766.T": {"code": "8766", "name": "東京海上ホールディングス", "sector": "保険業"},
-    "8058.T": {"code": "8058", "name": "三菱商事", "sector": "卸売業"},
-    "8001.T": {"code": "8001", "name": "伊藤忠商事", "sector": "卸売業"},
-    "6501.T": {"code": "6501", "name": "日立製作所", "sector": "電気機器"},
-    "7011.T": {"code": "7011", "name": "三菱重工業", "sector": "機械"},
-    "5802.T": {"code": "5802", "name": "住友電気工業", "sector": "非鉄金属"},
-    "4063.T": {"code": "4063", "name": "信越化学工業", "sector": "化学"},
-    "6857.T": {"code": "6857", "name": "アドバンテスト", "sector": "電気機器"},
-    "6920.T": {"code": "6920", "name": "レーザーテック", "sector": "電気機器"},
-}
 
 TREND_SECTOR_THEMES: dict[str, list[str]] = {
     "電気機器": ["AI・半導体", "フィジカルAI"],
@@ -64,10 +42,15 @@ def read_excel_any(content: bytes) -> pd.DataFrame | None:
 
 
 def parse_jpx_dataframe(df: pd.DataFrame) -> dict[str, dict[str, str]]:
-    market_col = next((c for c in df.columns if "市場" in str(c)), None)
-    code_col = next((c for c in df.columns if "コード" in str(c)), None)
-    name_col = next((c for c in df.columns if "銘柄名" in str(c)), None)
-    sector_col = next((c for c in df.columns if "33業種" in str(c)), None)
+    cols = [str(c).strip() for c in df.columns]
+    df.columns = cols
+
+    market_col = next((c for c in cols if "市場" in c), None)
+    code_col = next((c for c in cols if c == "コード" or ("コード" in c and "業種" not in c and "規模" not in c)), None)
+    name_col = next((c for c in cols if "銘柄名" in c or "会社名" in c), None)
+    sector_col = next((c for c in cols if "33業種区分" in c), None)
+    if not sector_col:
+        sector_col = next((c for c in cols if "33業種" in c and "コード" not in c), None)
 
     if not (market_col and code_col and name_col):
         return {}
@@ -80,9 +63,16 @@ def parse_jpx_dataframe(df: pd.DataFrame) -> dict[str, dict[str, str]]:
             raw_code = raw_code[:-2]
         if not raw_code or raw_code == "nan":
             continue
-        ticker = f"{raw_code}.T"
+
         name = str(row[name_col]).strip()
+        if not name or name == "nan" or name.isdigit():
+            continue
+
         sector = str(row[sector_col]).strip() if sector_col else "その他"
+        if not sector or sector == "nan" or sector == "-":
+            sector = "その他"
+
+        ticker = f"{raw_code}.T"
         stocks[ticker] = {
             "code": raw_code,
             "name": name,
@@ -97,7 +87,7 @@ def fetch_prime_stocks() -> dict[str, dict[str, str]]:
         "Referer": JPX_MISC_PAGE,
     }
 
-    # 1. JPX公式Excelから取得を試行
+    # 1. JPX公式Excel（data_j.xls）から直接取得
     try:
         res = requests.get(JPX_LIST_URL, headers=headers, timeout=25)
         if res.status_code == 200 and len(res.content) > 10000:
@@ -128,21 +118,7 @@ def fetch_prime_stocks() -> dict[str, dict[str, str]]:
     except Exception as e:
         print(f"Dynamic JPX link skipped: {e}")
 
-    # 3. ミラーCSVから取得
-    for url in FALLBACK_CSV_URLS:
-        try:
-            res = requests.get(url, headers=headers, timeout=20)
-            if res.status_code == 200:
-                df = pd.read_csv(io.StringIO(res.text))
-                stocks = parse_jpx_dataframe(df)
-                if len(stocks) > 1000:
-                    print(f"Loaded {len(stocks)} stocks from fallback CSV.")
-                    return stocks
-        except Exception as e:
-            print(f"Fallback CSV skipped ({url}): {e}")
-
-    print("External stock list unavailable; using built-in Prime fallback list.")
-    return FALLBACK_PRIME_STOCKS
+    raise RuntimeError("JPXからの東証プライム銘柄・企業名一覧の取得に失敗しました。")
 
 
 def calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
@@ -243,106 +219,4 @@ def analyze_single_stock(ticker: str, info: dict[str, str], close: pd.Series, vo
     themes = TREND_SECTOR_THEMES.get(sector, [])
     is_trend = len(themes) > 0
 
-    exit_plan = evaluate_exit_signal(
-        last_close=last_close,
-        prev_close=prev_close,
-        high_120=high_120,
-        low_120=low_120,
-        ma25_val=ma25_val,
-        rsi14=last_rsi,
-        prev_rsi=prev_rsi,
-    )
-
-    rr_ratio = (
-        round(exit_plan["upside_to_tp1_%"] / abs(exit_plan["risk_to_stop_%"]), 2)
-        if exit_plan["risk_to_stop_%"] < 0
-        else 0.0
-    )
-
-    rsi_score = max(0.0, (40.0 - last_rsi) * 1.2)
-    vol_score = min(25.0, max(0.0, (vol_ratio - 1.0) * 15.0))
-    trend_bonus = 15.0 if is_trend else 0.0
-    rr_bonus = 10.0 if rr_ratio >= 1.5 else 0.0
-    score = round(rsi_score + vol_score + trend_bonus + rr_bonus, 1)
-
-    return {
-        "score": score,
-        "code": info["code"],
-        "name": info["name"],
-        "ticker": ticker,
-        "sector": sector,
-        "is_trend": is_trend,
-        "themes": " / ".join(themes) if themes else "その他",
-        "close": round(last_close, 1),
-        "daily_chg_pct": round(daily_ret_pct, 2),
-        "drawdown_120d_pct": round(drawdown_120d, 1),
-        "rsi14": round(last_rsi, 1),
-        "vol_ratio": round(vol_ratio, 2),
-        "risk_reward": rr_ratio,
-        **exit_plan,
-    }
-
-
-def screen_all_prime(batch_size: int = 100) -> tuple[list[dict], int]:
-    stocks = fetch_prime_stocks()
-    tickers = list(stocks.keys())
-    total_scanned = len(tickers)
-    print(f"Fetched {total_scanned} Prime stocks.")
-
-    items: list[dict] = []
-    for i in range(0, total_scanned, batch_size):
-        batch = tickers[i : i + batch_size]
-        try:
-            df = yf.download(
-                batch,
-                period="1y",
-                interval="1d",
-                group_by="ticker",
-                progress=False,
-                auto_adjust=True,
-                threads=True,
-            )
-            if df is None or df.empty:
-                continue
-
-            for ticker in batch:
-                try:
-                    if isinstance(df.columns, pd.MultiIndex):
-                        if ticker not in df.columns.get_level_values(0):
-                            continue
-                        sub = df[ticker]
-                    else:
-                        sub = df
-
-                    res = analyze_single_stock(ticker, stocks[ticker], sub["Close"], sub["Volume"])
-                    if res:
-                        items.append(res)
-                except Exception:
-                    continue
-        except Exception as e:
-            print(f"[BATCH SKIP] {i}: {e}")
-
-        time.sleep(0.5)
-
-    items.sort(key=lambda x: (x["score"], x["risk_reward"]), reverse=True)
-    return items, total_scanned
-
-
-if __name__ == "__main__":
-    jst = timezone(timedelta(hours=9))
-    updated_at = datetime.now(jst).strftime("%Y-%m-%d %H:%M JST")
-
-    items, total_scanned = screen_all_prime(batch_size=100)
-
-    payload = {
-        "updated_at": updated_at,
-        "total_scanned": total_scanned,
-        "count": len(items),
-        "items": items,
-    }
-
-    out_path = Path("docs/candidates.json")
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Scanned {total_scanned} stocks -> Saved {len(items)} items to {out_path}")
-    
+    exit_plan = evaluate_exit_
