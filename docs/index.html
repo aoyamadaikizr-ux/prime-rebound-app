@@ -15,7 +15,11 @@
       --accent: #1d4ed8;
       --accent-soft: #eff6ff;
       --green: #0f766e;
+      --green-soft: #ecfdf5;
+      --green-line: #6ee7b7;
       --red: #b91c1c;
+      --red-soft: #fef2f2;
+      --red-line: #fca5a5;
       --amber: #b45309;
     }
 
@@ -146,6 +150,14 @@
       justify-content: space-between;
       gap: 10px;
       margin-bottom: 10px;
+    }
+
+    .search-input {
+      min-width: 200px;
+      flex: 1 1 220px;
+      max-width: 300px;
+      padding: 7px 11px;
+      font-size: 0.9rem;
     }
 
     .help-btn {
@@ -308,12 +320,16 @@
 
     .links-row {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       gap: 8px;
       margin-top: 8px;
     }
 
-    .ext-link {
+    @media (max-width: 640px) {
+      .links-row { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .ext-link, .add-monitor-btn {
       text-align: center;
       text-decoration: none;
       color: var(--ink);
@@ -323,9 +339,18 @@
       padding: 7px 6px;
       font-size: 0.86rem;
       font-weight: 600;
+      cursor: pointer;
     }
 
     .ext-link:hover { background: #eef2f6; }
+
+    .add-monitor-btn {
+      background: var(--accent-soft);
+      border-color: #93c5fd;
+      color: var(--accent);
+    }
+
+    .add-monitor-btn:hover { background: #dbeafe; }
 
     .empty-box {
       background: var(--card);
@@ -345,12 +370,46 @@
       font-size: 0.88rem;
     }
 
+    .pos-item.alert-tp {
+      background: var(--green-soft);
+      border-color: var(--green-line);
+    }
+
+    .pos-item.alert-stop {
+      background: var(--red-soft);
+      border-color: var(--red-line);
+    }
+
     .pos-head {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+    }
+
+    .pos-badges {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .alert-pill {
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .pill-tp {
+      background: #d1fae5;
+      color: var(--green);
+    }
+
+    .pill-stop {
+      background: #fee2e2;
+      color: var(--red);
     }
 
     .pos-targets {
@@ -377,6 +436,29 @@
       font-size: 0.78rem;
       cursor: pointer;
     }
+
+    .toast {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      background: var(--navy);
+      color: #fff;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+      transition: all 0.2s ease;
+      z-index: 999;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
   </style>
 </head>
 <body>
@@ -395,7 +477,7 @@
         <span>保有銘柄の売り時モニター（短期・長期）</span>
         <span style="font-size: 0.8rem; font-weight: 400; color: var(--muted);">常に表示・端末保存</span>
       </div>
-      <div class="hint">買値と株数を登録すると、短期・長期それぞれの利確目標と損切りラインを常時表示します。</div>
+      <div class="hint">買値と株数を登録すると、含み損益や短期・長期それぞれの利確目標・損切りラインを常時表示します。</div>
       <form class="monitor-form" id="pos-form">
         <input type="text" id="pos-code" placeholder="コード(例: 8267)" inputmode="numeric" />
         <input type="number" id="pos-price" placeholder="買値(円)" step="0.1" min="0" />
@@ -412,7 +494,16 @@
 
     <section class="panel">
       <div class="filter-header">
-        <span style="font-weight: 700;">かんたん複合フィルター</span>
+        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px; flex:1;">
+          <span style="font-weight: 700;">かんたん複合フィルター</span>
+          <input
+            type="search"
+            id="quick-search"
+            class="search-input"
+            placeholder="コード・銘柄名で検索（例: 5401, 建設）"
+            oninput="filterState.searchQuery = this.value; renderCards();"
+          />
+        </div>
         <button type="button" class="help-btn" id="help-toggle" aria-expanded="false" onclick="toggleHelp()">
           <span>？</span>
           <span>フィルターの見方</span>
@@ -422,6 +513,7 @@
       <div class="help-box" id="help-box">
         <strong>初心方向けフィルター解説（複数チェック時は「すべて満たす銘柄」を表示）</strong>
         <ul>
+          <li><strong>コード・銘柄名検索：</strong>気になる銘柄の4桁コードや社名の一部を入力してすぐ探せます。</li>
           <li><strong>決算直前を除外：</strong>決算発表の前後（直前14日〜直後2日）の銘柄を非表示にし、決算後の急落・窓開けリスクを抑えます。</li>
           <li><strong>トレンドテーマあり：</strong>AI・半導体、金利・金融、防衛・造船など、市場の資金が集まりやすいテーマ業種に絞ります。</li>
           <li><strong>【短期】反発×形勢良好：</strong>売られすぎ水準からの反発に加え、「出来高1.2倍以上（買いの勢い）」かつ「リスクリワード1.5以上（損切り幅より利確余地が大きい）」の銘柄に絞ります。</li>
@@ -443,12 +535,15 @@
     <main id="cards-list"></main>
   </div>
 
+  <div class="toast" id="toast"></div>
+
   <script>
     let allItems = [];
     let currentMode = "short";
     let positions = JSON.parse(localStorage.getItem("prime_rebound_positions") || "[]");
 
     const filterState = {
+      searchQuery: "",
       excludeEarnings: false,
       trendOnly: false,
       shortGoodSetup: false,
@@ -456,6 +551,14 @@
       longTrendPullback: false,
       budget100: ""
     };
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+    }
 
     function toggleHelp() {
       const box = document.getElementById("help-box");
@@ -473,12 +576,15 @@
     }
 
     function resetFilters() {
+      filterState.searchQuery = "";
       filterState.excludeEarnings = false;
       filterState.trendOnly = false;
       filterState.shortGoodSetup = false;
       filterState.longDivValue = false;
       filterState.longTrendPullback = false;
       filterState.budget100 = "";
+      const searchEl = document.getElementById("quick-search");
+      if (searchEl) searchEl.value = "";
       renderFilters();
       renderCards();
     }
@@ -534,6 +640,16 @@
       if (currentMode === "short" && !item.is_short) return false;
       if (currentMode === "long" && !item.is_long) return false;
 
+      const q = (filterState.searchQuery || "").trim().toLowerCase();
+      if (q) {
+        const codeStr = String(item.code || "").toLowerCase();
+        const nameStr = String(item.name || "").toLowerCase();
+        const sectorStr = String(item.sector || "").toLowerCase();
+        if (!codeStr.includes(q) && !nameStr.includes(q) && !sectorStr.includes(q)) {
+          return false;
+        }
+      }
+
       if (filterState.excludeEarnings && item.earnings_soon) return false;
       if (filterState.trendOnly && !item.is_trend) return false;
 
@@ -568,6 +684,22 @@
       return true;
     }
 
+    function addToMonitor(code, price) {
+      const cleanCode = String(code || "").trim();
+      const numPrice = Number(price);
+      if (!cleanCode || Number.isNaN(numPrice) || numPrice <= 0) return;
+
+      const existsIdx = positions.findIndex((p) => String(p.code) === cleanCode);
+      if (existsIdx >= 0) {
+        positions[existsIdx].price = numPrice;
+      } else {
+        positions.push({ code: cleanCode, price: numPrice, qty: 100 });
+      }
+      localStorage.setItem("prime_rebound_positions", JSON.stringify(positions));
+      renderPositions();
+      showToast(`${cleanCode} を売り時モニターに登録しました`);
+    }
+
     function renderCard(item) {
       const code = item.code || "";
       const chg = Number(item.daily_chg_pct || 0);
@@ -577,6 +709,12 @@
       const kabutanUrl = `https://kabutan.jp/stock/?code=${code}`;
       const yahooUrl = `https://finance.yahoo.co.jp/quote/${code}.T`;
       const tvUrl = `https://jp.tradingview.com/symbols/TSE-${code}/`;
+
+      const actionBtn = `
+        <button type="button" class="add-monitor-btn" onclick="addToMonitor('${code}', ${Number(item.close || 0)})">
+          ＋モニター登録
+        </button>
+      `;
 
       if (currentMode === "short") {
         return `
@@ -612,6 +750,7 @@
               <a class="ext-link" href="${kabutanUrl}" target="_blank" rel="noopener">株探</a>
               <a class="ext-link" href="${yahooUrl}" target="_blank" rel="noopener">Yahoo!</a>
               <a class="ext-link" href="${tvUrl}" target="_blank" rel="noopener">TradingView</a>
+              ${actionBtn}
             </div>
           </article>
         `;
@@ -653,6 +792,7 @@
             <a class="ext-link" href="${kabutanUrl}" target="_blank" rel="noopener">株探</a>
             <a class="ext-link" href="${yahooUrl}" target="_blank" rel="noopener">Yahoo!</a>
             <a class="ext-link" href="${tvUrl}" target="_blank" rel="noopener">TradingView</a>
+            ${actionBtn}
           </div>
         </article>
       `;
@@ -673,7 +813,7 @@
       if (filtered.length === 0) {
         listEl.innerHTML = `
           <div class="empty-box">
-            条件に合う銘柄がありません。「フィルターをリセット」を押すか、チェックを1つ外してみてください。
+            条件に合う銘柄がありません。「フィルターをリセット」を押すか、検索語やチェックを見直してみてください。
           </div>
         `;
         return;
@@ -687,6 +827,12 @@
       return `${Number(val).toLocaleString("ja-JP", { maximumFractionDigits: 1 })}円`;
     }
 
+    function fmtSignedYen(val) {
+      if (val === null || val === undefined || Number.isNaN(Number(val))) return "-";
+      const rounded = Math.round(Number(val));
+      return `${rounded >= 0 ? "+" : ""}${rounded.toLocaleString("ja-JP")}円`;
+    }
+
     function renderPositions() {
       const listEl = document.getElementById("pos-list");
       if (!positions.length) {
@@ -696,23 +842,41 @@
       listEl.innerHTML = positions.map((p, idx) => {
         const hit = allItems.find((x) => String(x.code) === String(p.code));
         const cur = hit ? Number(hit.close) : null;
+        const qty = Number(p.qty || 100);
         const pnlPct = cur && p.price > 0 ? (((cur - p.price) / p.price) * 100).toFixed(1) : null;
-        const pnlClass = pnlPct !== null && Number(pnlPct) >= 0 ? "pos" : "neg";
+        const pnlYen = cur && p.price > 0 ? (cur - p.price) * qty : null;
+        const isPlus = pnlPct !== null && Number(pnlPct) >= 0;
+        const pnlClass = isPlus ? "pos" : "neg";
 
-        const shortTp = hit && hit.tp1_price ? hit.tp1_price : Number((p.price * 1.10).toFixed(1));
-        const shortStop = hit && hit.stop_price ? hit.stop_price : Number((p.price * 0.93).toFixed(1));
+        const shortTp = hit && hit.tp1_price ? Number(hit.tp1_price) : Number((p.price * 1.10).toFixed(1));
+        const shortStop = hit && hit.stop_price ? Number(hit.stop_price) : Number((p.price * 0.93).toFixed(1));
         const shortTag = hit && hit.tp1_price ? "指標目安" : "買値+10%/-7%参考";
 
-        const longTp = hit && hit.long_tp_price ? hit.long_tp_price : Number((p.price * 1.20).toFixed(1));
-        const longStop = hit && hit.long_stop_price ? hit.long_stop_price : Number((p.price * 0.88).toFixed(1));
+        const longTp = hit && hit.long_tp_price ? Number(hit.long_tp_price) : Number((p.price * 1.20).toFixed(1));
+        const longStop = hit && hit.long_stop_price ? Number(hit.long_stop_price) : Number((p.price * 0.88).toFixed(1));
         const longTag = hit && hit.long_tp_price ? "指標目安" : "買値+20%/-12%参考";
 
+        let itemClass = "pos-item";
+        let badgeHtml = "";
+        if (cur !== null) {
+          if (cur >= shortTp || cur >= longTp) {
+            itemClass += " alert-tp";
+            badgeHtml += `<span class="alert-pill pill-tp">利確圏内！</span>`;
+          }
+          if (cur <= shortStop || cur <= longStop) {
+            itemClass += " alert-stop";
+            badgeHtml += `<span class="alert-pill pill-stop">損切り注意！</span>`;
+          }
+        }
+
         return `
-          <div class="pos-item">
+          <div class="${itemClass}">
             <div class="pos-head">
-              <div>
-                <strong>${hit ? hit.name : ""} (${p.code})</strong> ｜ 買値: ${p.price}円 × ${p.qty}株
-                ${cur !== null ? ` ｜ 現在値: ${cur}円 <span class="${pnlClass}">(${Number(pnlPct) >= 0 ? "+" : ""}${pnlPct}%)</span>` : ""}
+              <div class="pos-badges">
+                <strong>${hit ? hit.name : ""} (${p.code})</strong>
+                <span>｜ 買値: ${p.price}円 × ${qty}株</span>
+                ${cur !== null ? `<span>｜ 現在値: ${cur}円 <span class="${pnlClass}">(${isPlus ? "+" : ""}${pnlPct}% / ${fmtSignedYen(pnlYen)})</span></span>` : ""}
+                ${badgeHtml}
               </div>
               <button type="button" class="del-btn" onclick="removePosition(${idx})">削除</button>
             </div>
