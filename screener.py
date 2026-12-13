@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -10,10 +11,29 @@ import yfinance as yf
 
 
 JPX_LIST_URL = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
+JPX_MISC_PAGE = "https://www.jpx.co.jp/markets/statistics-equities/misc/01.html"
 FALLBACK_CSV_URLS = [
     "https://raw.githubusercontent.com/stock-analysis-jp/jpx-stock-list/main/data/jpx_stocks.csv",
     "https://raw.githubusercontent.com/ryota-ka/jpx-listed-companies/main/data/companies.csv",
 ]
+
+FALLBACK_PRIME_STOCKS: dict[str, dict[str, str]] = {
+    "7203.T": {"code": "7203", "name": "トヨタ自動車", "sector": "輸送用機器"},
+    "8035.T": {"code": "8035", "name": "東京エレクトロン", "sector": "電気機器"},
+    "6758.T": {"code": "6758", "name": "ソニーグループ", "sector": "電気機器"},
+    "9984.T": {"code": "9984", "name": "ソフトバンクグループ", "sector": "情報・通信業"},
+    "8306.T": {"code": "8306", "name": "三菱UFJフィナンシャル・グループ", "sector": "銀行業"},
+    "8316.T": {"code": "8316", "name": "三井住友フィナンシャルグループ", "sector": "銀行業"},
+    "8766.T": {"code": "8766", "name": "東京海上ホールディングス", "sector": "保険業"},
+    "8058.T": {"code": "8058", "name": "三菱商事", "sector": "卸売業"},
+    "8001.T": {"code": "8001", "name": "伊藤忠商事", "sector": "卸売業"},
+    "6501.T": {"code": "6501", "name": "日立製作所", "sector": "電気機器"},
+    "7011.T": {"code": "7011", "name": "三菱重工業", "sector": "機械"},
+    "5802.T": {"code": "5802", "name": "住友電気工業", "sector": "非鉄金属"},
+    "4063.T": {"code": "4063", "name": "信越化学工業", "sector": "化学"},
+    "6857.T": {"code": "6857", "name": "アドバンテスト", "sector": "電気機器"},
+    "6920.T": {"code": "6920", "name": "レーザーテック", "sector": "電気機器"},
+}
 
 TREND_SECTOR_THEMES: dict[str, list[str]] = {
     "電気機器": ["AI・半導体", "フィジカルAI"],
@@ -30,6 +50,17 @@ TREND_SECTOR_THEMES: dict[str, list[str]] = {
     "建設業": ["データセンター・インフラ", "株主還元"],
     "卸売業": ["商社・資源", "株主還元・バリュー"],
 }
+
+
+def read_excel_any(content: bytes) -> pd.DataFrame | None:
+    for engine in (None, "xlrd", "openpyxl"):
+        try:
+            if engine is None:
+                return pd.read_excel(io.BytesIO(content))
+            return pd.read_excel(io.BytesIO(content), engine=engine)
+        except Exception:
+            continue
+    return None
 
 
 def parse_jpx_dataframe(df: pd.DataFrame) -> dict[str, dict[str, str]]:
@@ -63,40 +94,37 @@ def parse_jpx_dataframe(df: pd.DataFrame) -> dict[str, dict[str, str]]:
 def fetch_prime_stocks() -> dict[str, dict[str, str]]:
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "Referer": "https://www.jpx.co.jp/markets/statistics-equities/misc/01.html",
+        "Referer": JPX_MISC_PAGE,
     }
 
     # 1. JPX公式Excelから取得を試行
     try:
         res = requests.get(JPX_LIST_URL, headers=headers, timeout=25)
         if res.status_code == 200 and len(res.content) > 10000:
-            df = pd.read_excel(io.BytesIO(res.content))
-            stocks = parse_jpx_dataframe(df)
-            if len(stocks) > 1000:
-                print(f"Loaded {len(stocks)} stocks from JPX Excel.")
-                return stocks
+            df = read_excel_any(res.content)
+            if df is not None:
+                stocks = parse_jpx_dataframe(df)
+                if len(stocks) > 1000:
+                    print(f"Loaded {len(stocks)} stocks from JPX Excel.")
+                    return stocks
     except Exception as e:
         print(f"JPX Excel fetch skipped: {e}")
 
-    # 2. JPXページから最新の .xls リンクを自動検出して取得
+    # 2. JPXページから最新の .xls / .xlsx リンクを自動検出して取得
     try:
-        page = requests.get(
-            "https://www.jpx.co.jp/markets/statistics-equities/misc/01.html",
-            headers=headers,
-            timeout=20,
-        )
+        page = requests.get(JPX_MISC_PAGE, headers=headers, timeout=20)
         if page.status_code == 200:
-            import re
             m = re.search(r'href="([^"]+\.xls[x]?)"', page.text)
             if m:
                 href = m.group(1)
                 xls_url = href if href.startswith("http") else f"https://www.jpx.co.jp{href}"
                 res = requests.get(xls_url, headers=headers, timeout=25)
-                df = pd.read_excel(io.BytesIO(res.content))
-                stocks = parse_jpx_dataframe(df)
-                if len(stocks) > 1000:
-                    print(f"Loaded {len(stocks)} stocks from dynamic JPX link: {xls_url}")
-                    return stocks
+                df = read_excel_any(res.content)
+                if df is not None:
+                    stocks = parse_jpx_dataframe(df)
+                    if len(stocks) > 1000:
+                        print(f"Loaded {len(stocks)} stocks from dynamic JPX link: {xls_url}")
+                        return stocks
     except Exception as e:
         print(f"Dynamic JPX link skipped: {e}")
 
@@ -113,7 +141,8 @@ def fetch_prime_stocks() -> dict[str, dict[str, str]]:
         except Exception as e:
             print(f"Fallback CSV skipped ({url}): {e}")
 
-    raise RuntimeError("東証プライム銘柄リストの取得に失敗しました。")
+    print("External stock list unavailable; using built-in Prime fallback list.")
+    return FALLBACK_PRIME_STOCKS
 
 
 def calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
@@ -316,3 +345,4 @@ if __name__ == "__main__":
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"Scanned {total_scanned} stocks -> Saved {len(items)} items to {out_path}")
+    
