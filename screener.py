@@ -1,0 +1,215 @@
+import json
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import yfinance as yf
+
+
+TREND_SECTOR_THEMES: dict[str, list[str]] = {
+    "電気機器": ["AI・半導体", "フィジカルAI"],
+    "機械": ["フィジカルAI", "FA・ロボット"],
+    "精密機器": ["半導体・計測", "ヘルスケア"],
+    "銀行業": ["金利上昇・金融", "株主還元・バリュー"],
+    "保険業": ["金利上昇・金融", "株主還元・バリュー"],
+    "その他金融業": ["金利上昇・金融", "累進配当・バリュー"],
+    "情報・通信業": ["サイバーセキュリティ", "AI・DX"],
+    "輸送用機器": ["造船・防衛", "モビリティ"],
+    "化学": ["半導体材料", "高配当・DOE改善"],
+    "鉄鋼": ["株主還元・バリュー", "インフラ・造船"],
+}
+
+DEFAULT_SECTOR_MAP: dict[str, str] = {
+    "6506.T": "機械",
+    "6954.T": "電気機器",
+    "8035.T": "電気機器",
+    "6758.T": "電気機器",
+    "8306.T": "銀行業",
+    "8766.T": "保険業",
+    "8593.T": "その他金融業",
+    "7014.T": "輸送用機器",
+    "4183.T": "化学",
+    "5401.T": "鉄鋼",
+}
+
+
+def calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
+    delta = close.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1 / period, min_periods=period, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    return (100 - (100 / (1 + rs))).fillna(50)
+
+
+def evaluate_exit_signal(
+    last_close: float,
+    prev_close: float,
+    high_120: float,
+    low_120: float,
+    ma25_val: float,
+    rsi14: float,
+    prev_rsi: float,
+    entry_price: float | None = None,
+    peak_since_entry: float | None = None,
+) -> dict:
+    half_rebound = low_120 + (high_120 - low_120) * 0.5
+    tp1_price = round(max(ma25_val, half_rebound), 1)
+    tp2_price = round(low_120 + (high_120 - low_120) * 0.75, 1)
+
+    base_price = entry_price if entry_price else last_close
+    stop_price = round(max(low_120 * 0.98, base_price * 0.93), 1)
+
+    expected_upside_pct = round(((tp1_price - last_close) / last_close) * 100, 1)
+    downside_risk_pct = round(((stop_price - last_close) / last_close) * 100, 1)
+
+    signal = "HOLD_OR_BUY"
+    reason = "反発初動・第1目標まで余地あり"
+
+    if last_close <= stop_price:
+        signal = "STOP_LOSS"
+        reason = f"損切りライン（{stop_price}円）割れ：底打ち失敗リスク"
+    elif rsi14 >= 70.0 and rsi14 < prev_rsi:
+        signal = "TAKE_PROFIT"
+        reason = f"RSI過熱（{round(rsi14, 1)}）から反落：利確推奨"
+    elif last_close >= tp2_price:
+        signal = "TAKE_PROFIT"
+        reason = f"第2利確目標（{tp2_price}円）到達：戻り一巡"
+    elif last_close >= tp1_price and last_close < prev_close:
+        signal = "PARTIAL_PROFIT"
+        reason = f"第1目標（{tp1_price}円）到達後に陰転：半分利確検討"
+    elif peak_since_entry and last_close <= peak_since_entry * 0.95 and last_close > base_price:
+        signal = "TRAILING_EXIT"
+        reason = "高値から5%反落（トレーリングストップ）：利益確保"
+
+    return {
+        "exit_signal": signal,
+        "exit_reason": reason,
+        "tp1_price": tp1_price,
+        "tp2_price": tp2_price,
+        "stop_price": stop_price,
+        "upside_to_tp1_%": expected_upside_pct,
+        "risk_to_stop_%": downside_risk_pct,
+    }
+
+
+def screen_rebound_with_exit_plan(
+    sector_by_ticker: dict[str, str],
+    period: str = "1y",
+    only_trend_sectors: bool = False,
+) -> list[dict]:
+    items: list[dict] = []
+
+    for ticker, sector in sector_by_ticker.items():
+        themes = TREND_SECTOR_THEMES.get(sector, [])
+        is_trend = len(themes) > 0
+        if only_trend_sectors and not is_trend:
+            continue
+
+        try:
+            df = yf.download(ticker, period=period, interval="1d", progress=False, auto_adjust=True)
+            if df is None or len(df) < 60:
+                continue
+
+            if isinstance(df.columns, pd.MultiIndex):
+                close = df["Close"].iloc[:, 0].dropna()
+                volume = df["Volume"].iloc[:, 0].reindex(close.index).fillna(0)
+            else:
+                close = df["Close"].dropna()
+                volume = df["Volume"].reindex(close.index).fillna(0)
+
+            if len(close) < 60:
+                continue
+
+            ma25 = close.rolling(25).mean()
+            rsi14 = calc_rsi(close, 14)
+            vol_ma20 = volume.rolling(20).mean()
+
+            lookback = min(len(close), 120)
+            high_120 = float(close.iloc[-lookback:].max())
+            low_120 = float(close.iloc[-lookback:].min())
+
+            last_close = float(close.iloc[-1])
+            prev_close = float(close.iloc[-2])
+            last_rsi = float(rsi14.iloc[-1])
+            prev_rsi = float(rsi14.iloc[-2])
+            min_rsi_5d = float(rsi14.iloc[-5:].min())
+            ma25_val = float(ma25.iloc[-1])
+
+            drawdown_120d = ((last_close - high_120) / high_120) * 100
+            near_low_pct = ((last_close - low_120) / low_120) * 100
+            daily_ret_pct = ((last_close - prev_close) / prev_close) * 100
+            vol_ratio = float(volume.iloc[-1] / vol_ma20.iloc[-1]) if vol_ma20.iloc[-1] > 0 else 0.0
+
+            is_bottom_zone = (drawdown_120d <= -12.0) and (near_low_pct <= 10.0)
+            is_oversold_rebound = (min_rsi_5d <= 38.0) and (last_rsi > prev_rsi) and (daily_ret_pct > 0)
+            has_volume = vol_ratio >= 1.15
+
+            if is_bottom_zone and is_oversold_rebound and has_volume:
+                exit_plan = evaluate_exit_signal(
+                    last_close=last_close,
+                    prev_close=prev_close,
+                    high_120=high_120,
+                    low_120=low_120,
+                    ma25_val=ma25_val,
+                    rsi14=last_rsi,
+                    prev_rsi=prev_rsi,
+                )
+
+                rr_ratio = (
+                    round(exit_plan["upside_to_tp1_%"] / abs(exit_plan["risk_to_stop_%"]), 2)
+                    if exit_plan["risk_to_stop_%"] < 0
+                    else 0.0
+                )
+
+                rsi_score = max(0.0, (40.0 - last_rsi) * 1.2)
+                vol_score = min(25.0, max(0.0, (vol_ratio - 1.0) * 15.0))
+                trend_bonus = 15.0 if is_trend else 0.0
+                rr_bonus = 10.0 if rr_ratio >= 1.5 else 0.0
+                score = round(rsi_score + vol_score + trend_bonus + rr_bonus, 1)
+
+                items.append({
+                    "score": score,
+                    "ticker": ticker,
+                    "sector": sector,
+                    "is_trend": is_trend,
+                    "themes": " / ".join(themes) if themes else "その他",
+                    "close": round(last_close, 1),
+                    "daily_chg_pct": round(daily_ret_pct, 2),
+                    "drawdown_120d_pct": round(drawdown_120d, 1),
+                    "rsi14": round(last_rsi, 1),
+                    "vol_ratio": round(vol_ratio, 2),
+                    "risk_reward": rr_ratio,
+                    **exit_plan,
+                })
+
+            time.sleep(0.15)
+        except Exception as e:
+            print(f"[SKIP] {ticker}: {e}")
+
+    items.sort(key=lambda x: (x["score"], x["risk_reward"]), reverse=True)
+    return items
+
+
+if __name__ == "__main__":
+    jst = timezone(timedelta(hours=9))
+    updated_at = datetime.now(jst).strftime("%Y-%m-%d %H:%M JST")
+
+    items = screen_rebound_with_exit_plan(
+        sector_by_ticker=DEFAULT_SECTOR_MAP,
+        period="1y",
+        only_trend_sectors=False,
+    )
+
+    payload = {
+        "updated_at": updated_at,
+        "count": len(items),
+        "items": items,
+    }
+
+    out_path = Path("docs/candidates.json")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Saved {len(items)} items to {out_path}")
