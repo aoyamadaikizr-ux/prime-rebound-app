@@ -1,11 +1,15 @@
+import io
 import json
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import numpy as np
 import pandas as pd
+import requests
 import yfinance as yf
 
+
+JPX_LIST_URL = "https://www.jpx.co.jp/markets/statistics-equities/misc/tvdivq0000001vg2-att/data_j.xls"
 
 TREND_SECTOR_THEMES: dict[str, list[str]] = {
     "電気機器": ["AI・半導体", "フィジカルAI"],
@@ -18,20 +22,35 @@ TREND_SECTOR_THEMES: dict[str, list[str]] = {
     "輸送用機器": ["造船・防衛", "モビリティ"],
     "化学": ["半導体材料", "高配当・DOE改善"],
     "鉄鋼": ["株主還元・バリュー", "インフラ・造船"],
+    "非鉄金属": ["AIデータセンター・電線", "資源"],
+    "建設業": ["データセンター・インフラ", "株主還元"],
+    "卸売業": ["商社・資源", "株主還元・バリュー"],
 }
 
-DEFAULT_SECTOR_MAP: dict[str, str] = {
-    "6506.T": "機械",
-    "6954.T": "電気機器",
-    "8035.T": "電気機器",
-    "6758.T": "電気機器",
-    "8306.T": "銀行業",
-    "8766.T": "保険業",
-    "8593.T": "その他金融業",
-    "7014.T": "輸送用機器",
-    "4183.T": "化学",
-    "5401.T": "鉄鋼",
-}
+
+def fetch_prime_stocks() -> dict[str, dict[str, str]]:
+    """JPX公開データから東証プライム（内国株式）の全銘柄情報を取得する"""
+    headers = {"User-Agent": "Mozilla/5.0"}
+    res = requests.get(JPX_LIST_URL, headers=headers, timeout=30)
+    res.raise_for_status()
+
+    df = pd.read_excel(io.BytesIO(res.content))
+    prime_df = df[df["市場・商品区分"].astype(str).str.contains("プライム（内国株式）", na=False)]
+
+    stocks: dict[str, dict[str, str]] = {}
+    for _, row in prime_df.iterrows():
+        raw_code = str(row["コード"]).strip()
+        if raw_code.endswith(".0"):
+            raw_code = raw_code[:-2]
+        ticker = f"{raw_code}.T"
+        name = str(row["銘柄名"]).strip()
+        sector = str(row["33業種区分"]).strip()
+        stocks[ticker] = {
+            "code": raw_code,
+            "name": name,
+            "sector": sector,
+        }
+    return stocks
 
 
 def calc_rsi(close: pd.Series, period: int = 14) -> pd.Series:
@@ -52,15 +71,11 @@ def evaluate_exit_signal(
     ma25_val: float,
     rsi14: float,
     prev_rsi: float,
-    entry_price: float | None = None,
-    peak_since_entry: float | None = None,
 ) -> dict:
     half_rebound = low_120 + (high_120 - low_120) * 0.5
     tp1_price = round(max(ma25_val, half_rebound), 1)
     tp2_price = round(low_120 + (high_120 - low_120) * 0.75, 1)
-
-    base_price = entry_price if entry_price else last_close
-    stop_price = round(max(low_120 * 0.98, base_price * 0.93), 1)
+    stop_price = round(max(low_120 * 0.98, last_close * 0.93), 1)
 
     expected_upside_pct = round(((tp1_price - last_close) / last_close) * 100, 1)
     downside_risk_pct = round(((stop_price - last_close) / last_close) * 100, 1)
@@ -80,9 +95,6 @@ def evaluate_exit_signal(
     elif last_close >= tp1_price and last_close < prev_close:
         signal = "PARTIAL_PROFIT"
         reason = f"第1目標（{tp1_price}円）到達後に陰転：半分利確検討"
-    elif peak_since_entry and last_close <= peak_since_entry * 0.95 and last_close > base_price:
-        signal = "TRAILING_EXIT"
-        reason = "高値から5%反落（トレーリングストップ）：利益確保"
 
     return {
         "exit_signal": signal,
@@ -95,116 +107,145 @@ def evaluate_exit_signal(
     }
 
 
-def screen_rebound_with_exit_plan(
-    sector_by_ticker: dict[str, str],
-    period: str = "1y",
-    only_trend_sectors: bool = False,
-) -> list[dict]:
+def analyze_single_stock(ticker: str, info: dict[str, str], close: pd.Series, volume: pd.Series) -> dict | None:
+    close = close.dropna()
+    if len(close) < 60:
+        return None
+    volume = volume.reindex(close.index).fillna(0)
+
+    ma25 = close.rolling(25).mean()
+    rsi14 = calc_rsi(close, 14)
+    vol_ma20 = volume.rolling(20).mean()
+
+    lookback = min(len(close), 120)
+    high_120 = float(close.iloc[-lookback:].max())
+    low_120 = float(close.iloc[-lookback:].min())
+
+    last_close = float(close.iloc[-1])
+    prev_close = float(close.iloc[-2])
+    last_rsi = float(rsi14.iloc[-1])
+    prev_rsi = float(rsi14.iloc[-2])
+    min_rsi_5d = float(rsi14.iloc[-5:].min())
+    ma25_val = float(ma25.iloc[-1])
+
+    if high_120 <= 0 or low_120 <= 0 or prev_close <= 0:
+        return None
+
+    drawdown_120d = ((last_close - high_120) / high_120) * 100
+    near_low_pct = ((last_close - low_120) / low_120) * 100
+    daily_ret_pct = ((last_close - prev_close) / prev_close) * 100
+    vol_ratio = float(volume.iloc[-1] / vol_ma20.iloc[-1]) if vol_ma20.iloc[-1] > 0 else 0.0
+
+    # 流動性フィルター（極端な薄商いを除外）
+    avg_turnover = last_close * float(vol_ma20.iloc[-1])
+    if avg_turnover < 100_000_000:  # 日次売買代金1億円未満を除外
+        return None
+
+    is_bottom_zone = (drawdown_120d <= -12.0) and (near_low_pct <= 10.0)
+    is_oversold_rebound = (min_rsi_5d <= 38.0) and (last_rsi > prev_rsi) and (daily_ret_pct > 0)
+    has_volume = vol_ratio >= 1.15
+
+    if not (is_bottom_zone and is_oversold_rebound and has_volume):
+        return None
+
+    sector = info["sector"]
+    themes = TREND_SECTOR_THEMES.get(sector, [])
+    is_trend = len(themes) > 0
+
+    exit_plan = evaluate_exit_signal(
+        last_close=last_close,
+        prev_close=prev_close,
+        high_120=high_120,
+        low_120=low_120,
+        ma25_val=ma25_val,
+        rsi14=last_rsi,
+        prev_rsi=prev_rsi,
+    )
+
+    rr_ratio = (
+        round(exit_plan["upside_to_tp1_%"] / abs(exit_plan["risk_to_stop_%"]), 2)
+        if exit_plan["risk_to_stop_%"] < 0
+        else 0.0
+    )
+
+    rsi_score = max(0.0, (40.0 - last_rsi) * 1.2)
+    vol_score = min(25.0, max(0.0, (vol_ratio - 1.0) * 15.0))
+    trend_bonus = 15.0 if is_trend else 0.0
+    rr_bonus = 10.0 if rr_ratio >= 1.5 else 0.0
+    score = round(rsi_score + vol_score + trend_bonus + rr_bonus, 1)
+
+    return {
+        "score": score,
+        "code": info["code"],
+        "name": info["name"],
+        "ticker": ticker,
+        "sector": sector,
+        "is_trend": is_trend,
+        "themes": " / ".join(themes) if themes else "その他",
+        "close": round(last_close, 1),
+        "daily_chg_pct": round(daily_ret_pct, 2),
+        "drawdown_120d_pct": round(drawdown_120d, 1),
+        "rsi14": round(last_rsi, 1),
+        "vol_ratio": round(vol_ratio, 2),
+        "risk_reward": rr_ratio,
+        **exit_plan,
+    }
+
+
+def screen_all_prime(batch_size: int = 100) -> tuple[list[dict], int]:
+    stocks = fetch_prime_stocks()
+    tickers = list(stocks.keys())
+    total_scanned = len(tickers)
+    print(f"Fetched {total_scanned} Prime stocks from JPX.")
+
     items: list[dict] = []
-
-    for ticker, sector in sector_by_ticker.items():
-        themes = TREND_SECTOR_THEMES.get(sector, [])
-        is_trend = len(themes) > 0
-        if only_trend_sectors and not is_trend:
-            continue
-
+    for i in range(0, total_scanned, batch_size):
+        batch = tickers[i : i + batch_size]
         try:
-            df = yf.download(ticker, period=period, interval="1d", progress=False, auto_adjust=True)
-            if df is None or len(df) < 60:
+            df = yf.download(
+                batch,
+                period="1y",
+                interval="1d",
+                group_by="ticker",
+                progress=False,
+                auto_adjust=True,
+                threads=True,
+            )
+            if df is None or df.empty:
                 continue
 
-            if isinstance(df.columns, pd.MultiIndex):
-                close = df["Close"].iloc[:, 0].dropna()
-                volume = df["Volume"].iloc[:, 0].reindex(close.index).fillna(0)
-            else:
-                close = df["Close"].dropna()
-                volume = df["Volume"].reindex(close.index).fillna(0)
+            for ticker in batch:
+                try:
+                    if isinstance(df.columns, pd.MultiIndex):
+                        if ticker not in df.columns.get_level_values(0):
+                            continue
+                        sub = df[ticker]
+                    else:
+                        sub = df
 
-            if len(close) < 60:
-                continue
-
-            ma25 = close.rolling(25).mean()
-            rsi14 = calc_rsi(close, 14)
-            vol_ma20 = volume.rolling(20).mean()
-
-            lookback = min(len(close), 120)
-            high_120 = float(close.iloc[-lookback:].max())
-            low_120 = float(close.iloc[-lookback:].min())
-
-            last_close = float(close.iloc[-1])
-            prev_close = float(close.iloc[-2])
-            last_rsi = float(rsi14.iloc[-1])
-            prev_rsi = float(rsi14.iloc[-2])
-            min_rsi_5d = float(rsi14.iloc[-5:].min())
-            ma25_val = float(ma25.iloc[-1])
-
-            drawdown_120d = ((last_close - high_120) / high_120) * 100
-            near_low_pct = ((last_close - low_120) / low_120) * 100
-            daily_ret_pct = ((last_close - prev_close) / prev_close) * 100
-            vol_ratio = float(volume.iloc[-1] / vol_ma20.iloc[-1]) if vol_ma20.iloc[-1] > 0 else 0.0
-
-            is_bottom_zone = (drawdown_120d <= -12.0) and (near_low_pct <= 10.0)
-            is_oversold_rebound = (min_rsi_5d <= 38.0) and (last_rsi > prev_rsi) and (daily_ret_pct > 0)
-            has_volume = vol_ratio >= 1.15
-
-            if is_bottom_zone and is_oversold_rebound and has_volume:
-                exit_plan = evaluate_exit_signal(
-                    last_close=last_close,
-                    prev_close=prev_close,
-                    high_120=high_120,
-                    low_120=low_120,
-                    ma25_val=ma25_val,
-                    rsi14=last_rsi,
-                    prev_rsi=prev_rsi,
-                )
-
-                rr_ratio = (
-                    round(exit_plan["upside_to_tp1_%"] / abs(exit_plan["risk_to_stop_%"]), 2)
-                    if exit_plan["risk_to_stop_%"] < 0
-                    else 0.0
-                )
-
-                rsi_score = max(0.0, (40.0 - last_rsi) * 1.2)
-                vol_score = min(25.0, max(0.0, (vol_ratio - 1.0) * 15.0))
-                trend_bonus = 15.0 if is_trend else 0.0
-                rr_bonus = 10.0 if rr_ratio >= 1.5 else 0.0
-                score = round(rsi_score + vol_score + trend_bonus + rr_bonus, 1)
-
-                items.append({
-                    "score": score,
-                    "ticker": ticker,
-                    "sector": sector,
-                    "is_trend": is_trend,
-                    "themes": " / ".join(themes) if themes else "その他",
-                    "close": round(last_close, 1),
-                    "daily_chg_pct": round(daily_ret_pct, 2),
-                    "drawdown_120d_pct": round(drawdown_120d, 1),
-                    "rsi14": round(last_rsi, 1),
-                    "vol_ratio": round(vol_ratio, 2),
-                    "risk_reward": rr_ratio,
-                    **exit_plan,
-                })
-
-            time.sleep(0.15)
+                    res = analyze_single_stock(ticker, stocks[ticker], sub["Close"], sub["Volume"])
+                    if res:
+                        items.append(res)
+                except Exception:
+                    continue
         except Exception as e:
-            print(f"[SKIP] {ticker}: {e}")
+            print(f"[BATCH SKIP] {i}: {e}")
+
+        time.sleep(0.5)
 
     items.sort(key=lambda x: (x["score"], x["risk_reward"]), reverse=True)
-    return items
+    return items, total_scanned
 
 
 if __name__ == "__main__":
     jst = timezone(timedelta(hours=9))
     updated_at = datetime.now(jst).strftime("%Y-%m-%d %H:%M JST")
 
-    items = screen_rebound_with_exit_plan(
-        sector_by_ticker=DEFAULT_SECTOR_MAP,
-        period="1y",
-        only_trend_sectors=False,
-    )
+    items, total_scanned = screen_all_prime(batch_size=100)
 
     payload = {
         "updated_at": updated_at,
+        "total_scanned": total_scanned,
         "count": len(items),
         "items": items,
     }
@@ -212,4 +253,4 @@ if __name__ == "__main__":
     out_path = Path("docs/candidates.json")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Saved {len(items)} items to {out_path}")
+    print(f"Scanned {total_scanned} stocks -> Saved {len(items)} items to {out_path}")
