@@ -87,7 +87,6 @@ def fetch_prime_stocks() -> dict[str, dict[str, str]]:
         "Referer": JPX_MISC_PAGE,
     }
 
-    # 1. JPX公式Excel（data_j.xls）から直接取得
     try:
         res = requests.get(JPX_LIST_URL, headers=headers, timeout=25)
         if res.status_code == 200 and len(res.content) > 10000:
@@ -100,7 +99,6 @@ def fetch_prime_stocks() -> dict[str, dict[str, str]]:
     except Exception as e:
         print(f"JPX Excel fetch skipped: {e}")
 
-    # 2. JPXページから最新の .xls / .xlsx リンクを自動検出して取得
     try:
         page = requests.get(JPX_MISC_PAGE, headers=headers, timeout=20)
         if page.status_code == 200:
@@ -182,6 +180,8 @@ def analyze_single_stock(ticker: str, info: dict[str, str], close: pd.Series, vo
     volume = volume.reindex(close.index).fillna(0)
 
     ma25 = close.rolling(25).mean()
+    ma50 = close.rolling(50).mean()
+    ma200 = close.rolling(200).mean()
     rsi14 = calc_rsi(close, 14)
     vol_ma20 = volume.rolling(20).mean()
 
@@ -195,6 +195,8 @@ def analyze_single_stock(ticker: str, info: dict[str, str], close: pd.Series, vo
     prev_rsi = float(rsi14.iloc[-2])
     min_rsi_5d = float(rsi14.iloc[-5:].min())
     ma25_val = float(ma25.iloc[-1])
+    ma50_val = float(ma50.iloc[-1]) if pd.notna(ma50.iloc[-1]) else ma25_val
+    ma200_val = float(ma200.iloc[-1]) if pd.notna(ma200.iloc[-1]) else ma50_val
 
     if high_120 <= 0 or low_120 <= 0 or prev_close <= 0:
         return None
@@ -208,15 +210,15 @@ def analyze_single_stock(ticker: str, info: dict[str, str], close: pd.Series, vo
     if avg_turnover < 100_000_000:
         return None
 
-    is_bottom_zone = (drawdown_120d <= -12.0) and (near_low_pct <= 10.0)
-    is_oversold_rebound = (min_rsi_5d <= 38.0) and (last_rsi > prev_rsi) and (daily_ret_pct > 0)
-    has_volume = vol_ratio >= 1.15
-
-    if not (is_bottom_zone and is_oversold_rebound and has_volume):
-        return None
-
     sector = info["sector"]
     themes = TREND_SECTOR_THEMES.get(sector, [])
     is_trend = len(themes) > 0
 
-    exit_plan = evaluate_exit_
+    # 短期売買向け：底値圏の売られすぎ反発＆出来高増
+    is_short_candidate = (
+        (drawdown_120d <= -12.0)
+        and (near_low_pct <= 10.0)
+        and (min_rsi_5d <= 38.0)
+        and (last_rsi > prev_rsi)
+        and (daily_ret_pct > 0)
+        and (vol_ratio >=
