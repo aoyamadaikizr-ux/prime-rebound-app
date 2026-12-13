@@ -1,0 +1,25 @@
+{
+  "name": "東証プライム 反発＆売り時ナビ",
+  "short_name": "反発＆売り時",
+  "description": "東証プライム銘柄の短期反発・中長期投資と保有銘柄の売り時を管理するナビアプリ",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#0c1829",
+  "lang": "ja",
+  "icons": [
+    {
+      "src": "./icon-192.png.jpeg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png.jpeg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
