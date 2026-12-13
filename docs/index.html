@@ -26,10 +26,11 @@
     .meta {
       font-size: 12px;
       color: #cbd5e1;
+      line-height: 1.5;
     }
     .toolbar {
       display: flex;
-      gap: 8px;
+      gap: 12px;
       align-items: center;
       margin-bottom: 12px;
       flex-wrap: wrap;
@@ -44,12 +45,20 @@
     .card-top {
       display: flex;
       justify-content: space-between;
-      align-items: center;
-      margin-bottom: 8px;
+      align-items: flex-start;
+      gap: 8px;
+      margin-bottom: 6px;
     }
-    .ticker {
-      font-size: 16px;
+    .stock-title {
+      font-size: 17px;
       font-weight: 700;
+      line-height: 1.3;
+    }
+    .stock-code {
+      font-size: 12px;
+      color: #64748b;
+      font-weight: 600;
+      margin-left: 4px;
     }
     .score {
       background: #e0f2fe;
@@ -58,6 +67,7 @@
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
+      white-space: nowrap;
     }
     .tags {
       font-size: 12px;
@@ -123,33 +133,39 @@
         return;
       }
 
-      listEl.innerHTML = items.map(item => `
-        <div class="card">
-          <div class="card-top">
-            <span class="ticker">${item.ticker}</span>
-            <span class="score">スコア ${item.score}</span>
+      listEl.innerHTML = items.map(item => {
+        const companyName = (item.name && !/^\d+$/.test(item.name)) ? item.name : item.ticker;
+        const codeText = item.code ? `(${item.code})` : "";
+        return `
+          <div class="card">
+            <div class="card-top">
+              <div class="stock-title">
+                ${companyName}<span class="stock-code">${codeText}</span>
+              </div>
+              <span class="score">スコア ${item.score}</span>
+            </div>
+            <div class="tags">${item.sector} ｜ ${item.themes}</div>
+            <div class="grid">
+              <div class="box">
+                <div class="label">現在値（前日比）</div>
+                <div class="val">${item.close}円 (${item.daily_chg_pct > 0 ? "+" : ""}${item.daily_chg_pct}%)</div>
+              </div>
+              <div class="box">
+                <div class="label">RSI(14) / 出来高倍率</div>
+                <div class="val">${item.rsi14} / ${item.vol_ratio}倍</div>
+              </div>
+              <div class="box">
+                <div class="label">第1利確目標</div>
+                <div class="val tp">${item.tp1_price}円 (+${item["upside_to_tp1_%"]}%)</div>
+              </div>
+              <div class="box">
+                <div class="label">損切り目安</div>
+                <div class="val sl">${item.stop_price}円 (${item["risk_to_stop_%"]}%)</div>
+              </div>
+            </div>
           </div>
-          <div class="tags">${item.sector} ｜ ${item.themes}</div>
-          <div class="grid">
-            <div class="box">
-              <div class="label">現在値（前日比）</div>
-              <div class="val">${item.close}円 (${item.daily_chg_pct > 0 ? "+" : ""}${item.daily_chg_pct}%)</div>
-            </div>
-            <div class="box">
-              <div class="label">RSI(14) / 出来高倍率</div>
-              <div class="val">${item.rsi14} / ${item.vol_ratio}倍</div>
-            </div>
-            <div class="box">
-              <div class="label">第1利確目標</div>
-              <div class="val tp">${item.tp1_price}円 (+${item["upside_to_tp1_%"]}%)</div>
-            </div>
-            <div class="box">
-              <div class="label">損切り目安</div>
-              <div class="val sl">${item.stop_price}円 (${item["risk_to_stop_%"]}%)</div>
-            </div>
-          </div>
-        </div>
-      `).join("");
+        `;
+      }).join("");
     }
 
     async function loadData() {
@@ -158,11 +174,12 @@
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         allItems = data.items || [];
-        document.getElementById("meta").textContent = `最終更新: ${data.updated_at || "不明"} ｜ 抽出件数: ${allItems.length}件`;
+        const scanned = data.total_scanned ? `対象: ${data.total_scanned}銘柄 ｜ ` : "";
+        document.getElementById("meta").textContent = `最終更新: ${data.updated_at || "不明"} ｜ ${scanned}抽出: ${allItems.length}件`;
         render();
       } catch (err) {
         document.getElementById("meta").textContent = "データ未生成または読み込み待ち";
-        document.getElementById("list").innerHTML = `<div class="empty">candidates.json をまだ読み込めません（Actionsを実行後に表示されます）。<br><small>${err.message}</small></div>`;
+        document.getElementById("list").innerHTML = `<div class="empty">candidates.json を読み込めません。<br><small>${err.message}</small></div>`;
       }
     }
 
