@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-31 17:24 JST",
+  "updated_at": "2027-01-01 17:24 JST",
   "total_scanned": 1552,
   "count": 670,
   "items": [
@@ -5731,7 +5731,7 @@
       "per": 13.3,
       "pbr": 1.94,
       "earnings_soon": false,
-      "earnings_date": "2027-02-09"
+      "earnings_date": "2027-02-08"
     },
     {
       "score": 15.0,
@@ -18313,7 +18313,7 @@
       "upside_to_tp1_%": -0.7,
       "risk_to_stop_%": -7.0,
       "dividend_yield_%": 2.55,
-      "per": 18.7,
+      "per": 18.8,
       "pbr": 1.32,
       "earnings_soon": false,
       "earnings_date": "2027-02-09"
